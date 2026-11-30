@@ -1,10 +1,10 @@
 "use server";
 
-import { deepestAnswers, getPrompt, matchAnswer } from "@/lib/game/prompts";
+import { allAnswers, deepestAnswers, getPrompt, hasPlayed, matchAnswer, TIME_UP_INPUT } from "@/lib/game/prompts";
 import { getPlayerId } from "@/lib/game/player";
 import { scoredDepth } from "@/lib/game/rules";
 import { supabaseAdmin } from "@/lib/supabase/server";
-import type { ForfeitOutcome, GuessOutcome } from "@/lib/game/types";
+import type { ForfeitOutcome, GuessOutcome, RevealedAnswer } from "@/lib/game/types";
 
 const MAX_INPUT_LENGTH = 80;
 const REVEAL_COUNT = 3;
@@ -48,7 +48,7 @@ export async function forfeitQuestion(promptId: string, lastInput: string): Prom
 
   const { error } = await db
     .from("daily_submissions")
-    .insert({ prompt_id: promptId, player_id: playerId, raw_input: "(time up)" });
+    .insert({ prompt_id: promptId, player_id: playerId, raw_input: TIME_UP_INPUT });
   if (error) throw new Error(`forfeit failed: ${error.message}`);
   const { error: rpcError } = await db.rpc("refresh_rarity", { p_prompt_id: promptId });
   if (rpcError) throw new Error(`refresh_rarity failed: ${rpcError.message}`);
@@ -57,4 +57,15 @@ export async function forfeitQuestion(promptId: string, lastInput: string): Prom
     result: { status: "wrong", input: lastInput.trim().slice(0, MAX_INPUT_LENGTH), timedOut: true },
     reveal: await deepestAnswers(promptId, REVEAL_COUNT),
   };
+}
+
+/**
+ * The full board for a question, rarest first. Only for prompts this player has already
+ * played (a hit or a time-up), so the answers never reach someone still guessing.
+ */
+export async function getAnswerBoard(promptId: string): Promise<RevealedAnswer[]> {
+  if (!(await getPrompt(promptId))) throw new Error("Unknown prompt");
+  const playerId = await getPlayerId();
+  if (!(await hasPlayed(promptId, playerId))) throw new Error("Play this question first");
+  return allAnswers(promptId);
 }

@@ -298,6 +298,7 @@ function GameBoard({ dateKey, prompts }: Props) {
           <ResultPanel
             dateKey={dateKey}
             total={total}
+            prompts={prompts}
             guesses={run.guesses}
             score={score}
             deepest={deepest}

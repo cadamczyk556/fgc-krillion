@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import type { GuessResult } from "@/lib/game/types";
+import type { GuessResult, PublicPrompt } from "@/lib/game/types";
+import { AnswerBoard } from "./AnswerBoard";
 import { AnimatedNumber } from "./AnimatedNumber";
 import { MISS_COLOR, buildShareText, rarityTier } from "./rarity";
 import { TierBadge } from "./TierBadge";
@@ -11,6 +12,7 @@ type Props = {
   dateKey: string;
   /** Questions in today's set. */
   total: number;
+  prompts: PublicPrompt[];
   guesses: GuessResult[];
   score: number;
   deepest: { name: string; depth: number } | undefined;
@@ -23,6 +25,7 @@ type ShareState = "idle" | "copied" | "failed";
 export function ResultPanel({
   dateKey,
   total,
+  prompts,
   guesses,
   score,
   deepest,
@@ -114,6 +117,7 @@ export function ResultPanel({
         </div>
       )}
 
+      <AnswerBoard prompts={prompts} guesses={guesses} />
     </motion.section>
   );
 }

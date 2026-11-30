@@ -112,16 +112,51 @@ export async function matchAnswer(
  * The rarest answers on a prompt's board, revealed once its question is over. The first is
  * the prompt's EVO Champ answer; same ordering as match_guess so the two always agree.
  */
-export async function deepestAnswers(promptId: string, count: number): Promise<RevealedAnswer[]> {
-  const { data, error } = await supabaseAdmin()
+export function deepestAnswers(promptId: string, count: number): Promise<RevealedAnswer[]> {
+  return rankedAnswers(promptId, count);
+}
+
+/** Every answer on a prompt's board, rarest first. Only for prompts the player has played. */
+export function allAnswers(promptId: string): Promise<RevealedAnswer[]> {
+  return rankedAnswers(promptId);
+}
+
+/** Raw input forfeitQuestion records when a question's timer runs out. */
+export const TIME_UP_INPUT = "(time up)";
+
+/**
+ * Whether this player has finished the prompt: a valid answer, or the timer ran out.
+ * Misses are recorded too (answer_id null), so a plain "any row" check would let a
+ * player still guessing see the board.
+ */
+export async function hasPlayed(promptId: string, playerId: string): Promise<boolean> {
+  const db = supabaseAdmin();
+  const base = () =>
+    db
+      .from("daily_submissions")
+      .select("id", { count: "exact", head: true })
+      .eq("prompt_id", promptId)
+      .eq("player_id", playerId);
+  const [hit, timeUp] = await Promise.all([
+    base().not("answer_id", "is", null),
+    base().is("answer_id", null).eq("raw_input", TIME_UP_INPUT),
+  ]);
+  if (hit.error) throw new Error(`hasPlayed failed: ${hit.error.message}`);
+  if (timeUp.error) throw new Error(`hasPlayed failed: ${timeUp.error.message}`);
+  return (hit.count ?? 0) + (timeUp.count ?? 0) > 0;
+}
+
+async function rankedAnswers(promptId: string, limit?: number): Promise<RevealedAnswer[]> {
+  let query = supabaseAdmin()
     .from("answers")
     .select("canonical_name, rarity_score")
     .eq("prompt_id", promptId)
     .order("rarity_score", { ascending: false })
     .order("seed_rarity", { ascending: false, nullsFirst: false })
-    .order("canonical_name")
-    .limit(count);
-  if (error) throw new Error(`deepestAnswers failed: ${error.message}`);
+    .order("canonical_name");
+  if (limit !== undefined) query = query.limit(limit);
+  const { data, error } = await query;
+  if (error) throw new Error(`rankedAnswers failed: ${error.message}`);
   return data.map((a, i) => {
     const pickRate = pickRateFromRarity(a.rarity_score);
     return { name: a.canonical_name, pickRate, depth: scoredDepth(pickRate, i === 0) };
