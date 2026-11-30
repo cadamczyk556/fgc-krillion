@@ -1,22 +1,27 @@
-/** Shape of data/mockPrompts.json (and, later, the Supabase rows). Server-side only. */
+/** An answers row as the server sees it. Server-side only. */
 export type Answer = {
   id: string;
-  name: string;
+  canonicalName: string;
   aliases: string[];
-  /** Percent of players who named this answer (0–100). Lower = more obscure. */
-  pickRate: number;
+  /** 0–100, higher = rarer (the "depth"). Kept current by the match_guess RPC. */
+  rarityScore: number;
 };
 
+/** A prompts row. Server-side only. */
 export type Prompt = {
   id: string;
+  /** UTC date the prompt is live, e.g. "2026-11-30". */
+  date: string;
+  /** 1-based question number within that day's set. */
+  position: number;
   game: string;
   question: string;
-  answers: Answer[];
 };
 
-/** What the client is allowed to know about today's prompt: no answers. */
+/** What the client is allowed to know about one of today's prompts: no answers. */
 export type PublicPrompt = {
   id: string;
+  position: number;
   game: string;
   question: string;
   answerCount: number;
@@ -35,13 +40,20 @@ export type GuessResult =
 
 export type RevealedAnswer = { name: string; pickRate: number; depth: number };
 
-/** One day's run, persisted in localStorage. */
+/** What submitGuess returns: the verdict plus that question's rarest answers. */
+export type GuessOutcome = { result: GuessResult; reveal: RevealedAnswer[] };
+
+/** One day's run through the question set, persisted in localStorage. */
 export type DailyRun = {
-  version: 1;
+  version: 2;
   dateKey: string;
-  promptId: string;
+  /** Today's prompt ids in question order; a different set invalidates the run. */
+  promptIds: string[];
+  /** guesses[i] is the single guess on question i. */
   guesses: GuessResult[];
+  /** reveals[i] is question i's rarest answers, shown after its guess. */
+  reveals: RevealedAnswer[][];
+  /** Question on screen. Equal to guesses.length while answering it; one less while its result shows. */
+  current: number;
   finished: boolean;
-  /** Deepest answers on the board, fetched once the run ends. */
-  reveal: RevealedAnswer[] | null;
 };

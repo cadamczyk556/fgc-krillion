@@ -1,49 +1,120 @@
-// Server-only: holds the full answer lists. Never import this from a Client Component.
-import mockData from "@/data/mockPrompts.json";
-import type { Answer, Prompt, PublicPrompt, RevealedAnswer } from "./types";
-import { depthFromPickRate, normalizeGuess } from "./rules";
+// Server-only: reads prompts/answers from Supabase. Never import this from a Client Component.
+import "server-only";
+import { supabaseAdmin } from "@/lib/supabase/server";
+import type { Prompt, PublicPrompt, RevealedAnswer } from "./types";
+import { depthFromPickRate, FUZZY_MATCH_THRESHOLD, pickRateFromRarity, QUESTIONS_PER_DAY } from "./rules";
 
-const PROMPTS: Prompt[] = mockData.prompts;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// normalized name/alias -> answer, built once per prompt.
-const LOOKUP = new Map<string, Map<string, Answer>>(
-  PROMPTS.map((prompt) => {
-    const index = new Map<string, Answer>();
-    for (const answer of prompt.answers) {
-      for (const key of [answer.name, ...answer.aliases]) {
-        index.set(normalizeGuess(key), answer);
-      }
-    }
-    return [prompt.id, index];
-  }),
-);
+export type MatchedAnswer = {
+  id: string;
+  name: string;
+  pickRate: number;
+  /** pg_trgm similarity of the best-matching name/alias (1 = exact). */
+  similarity: number;
+  /** This player had already found this answer today. */
+  alreadyFound: boolean;
+};
 
-export function getPrompt(id: string): Prompt | undefined {
-  return PROMPTS.find((p) => p.id === id);
+type PromptRow = { id: string; prompt_date: string; position: number; game: string; question: string };
+
+const PROMPT_COLUMNS = "id, prompt_date, position, game, question";
+
+function toPrompt(row: PromptRow): Prompt {
+  return { id: row.id, date: row.prompt_date, position: row.position, game: row.game, question: row.question };
 }
 
-/** Rotates through the mock prompts by UTC day number. */
-export function getDailyPrompt(dateKey: string): PublicPrompt {
-  const dayNumber = Math.floor(Date.parse(`${dateKey}T00:00:00Z`) / 86_400_000);
-  const prompt = PROMPTS[dayNumber % PROMPTS.length];
+export async function getPrompt(id: string): Promise<Prompt | undefined> {
+  if (!UUID_RE.test(id)) return undefined;
+  const { data, error } = await supabaseAdmin()
+    .from("prompts")
+    .select(PROMPT_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(`getPrompt failed: ${error.message}`);
+  return data ? toPrompt(data) : undefined;
+}
+
+/**
+ * The question set for a UTC day, in position order. If nothing is scheduled for that
+ * day, falls back to the most recent earlier day so the game never 500s on a gap.
+ */
+export async function getDailyPrompts(dateKey: string): Promise<PublicPrompt[]> {
+  const db = supabaseAdmin();
+  const { data: latest, error: latestError } = await db
+    .from("prompts")
+    .select("prompt_date")
+    .lte("prompt_date", dateKey)
+    .order("prompt_date", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (latestError) throw new Error(`getDailyPrompts failed: ${latestError.message}`);
+  if (!latest) throw new Error(`No prompts scheduled on or before ${dateKey}`);
+
+  const { data: rows, error } = await db
+    .from("prompts")
+    .select(PROMPT_COLUMNS)
+    .eq("prompt_date", latest.prompt_date)
+    .order("position")
+    .limit(QUESTIONS_PER_DAY);
+  if (error) throw new Error(`getDailyPrompts failed: ${error.message}`);
+
+  return Promise.all(
+    rows.map(async (row) => {
+      const { count, error: countError } = await db
+        .from("answers")
+        .select("id", { count: "exact", head: true })
+        .eq("prompt_id", row.id);
+      if (countError) throw new Error(`Answer count failed: ${countError.message}`);
+      return {
+        id: row.id,
+        position: row.position,
+        game: row.game,
+        question: row.question,
+        answerCount: count ?? 0,
+      };
+    }),
+  );
+}
+
+/**
+ * Fuzzy-matches a guess (pg_trgm, canonical name + aliases) and records it.
+ * Matching, recording and the rarity update all happen in one RPC transaction.
+ */
+export async function matchAnswer(
+  promptId: string,
+  playerId: string,
+  input: string,
+): Promise<MatchedAnswer | undefined> {
+  const { data, error } = await supabaseAdmin().rpc("match_guess", {
+    p_prompt_id: promptId,
+    p_player_id: playerId,
+    p_input: input,
+    p_threshold: FUZZY_MATCH_THRESHOLD,
+  });
+  if (error) throw new Error(`match_guess failed: ${error.message}`);
+  const hit = data?.[0];
+  if (!hit) return undefined;
   return {
-    id: prompt.id,
-    game: prompt.game,
-    question: prompt.question,
-    answerCount: prompt.answers.length,
+    id: hit.answer_id,
+    name: hit.canonical_name,
+    pickRate: pickRateFromRarity(hit.rarity_score),
+    similarity: hit.similarity,
+    alreadyFound: hit.already_found,
   };
 }
 
-/** Exact, case-insensitive match against canonical names and aliases. */
-export function matchAnswer(promptId: string, raw: string): Answer | undefined {
-  return LOOKUP.get(promptId)?.get(normalizeGuess(raw));
-}
-
-export function deepestAnswers(promptId: string, count: number): RevealedAnswer[] {
-  const prompt = getPrompt(promptId);
-  if (!prompt) return [];
-  return [...prompt.answers]
-    .sort((a, b) => a.pickRate - b.pickRate)
-    .slice(0, count)
-    .map((a) => ({ name: a.name, pickRate: a.pickRate, depth: depthFromPickRate(a.pickRate) }));
+/** The rarest answers on a prompt's board, revealed once its guess is spent. */
+export async function deepestAnswers(promptId: string, count: number): Promise<RevealedAnswer[]> {
+  const { data, error } = await supabaseAdmin()
+    .from("answers")
+    .select("canonical_name, rarity_score")
+    .eq("prompt_id", promptId)
+    .order("rarity_score", { ascending: false })
+    .limit(count);
+  if (error) throw new Error(`deepestAnswers failed: ${error.message}`);
+  return data.map((a) => {
+    const pickRate = pickRateFromRarity(a.rarity_score);
+    return { name: a.canonical_name, pickRate, depth: depthFromPickRate(pickRate) };
+  });
 }

@@ -3,22 +3,41 @@ import type { DailyRun } from "./types";
 
 const KEY_PREFIX = "fgc-krillion:run:";
 
-function freshRun(dateKey: string, promptId: string): DailyRun {
-  return { version: 1, dateKey, promptId, guesses: [], finished: false, reveal: null };
+function freshRun(dateKey: string, promptIds: string[]): DailyRun {
+  return { version: 2, dateKey, promptIds, guesses: [], reveals: [], current: 0, finished: false };
 }
 
-export function loadRun(dateKey: string, promptId: string): DailyRun {
+function sameSet(a: unknown, b: string[]): boolean {
+  return Array.isArray(a) && a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+export function loadRun(dateKey: string, promptIds: string[]): DailyRun {
   try {
     const raw = window.localStorage.getItem(KEY_PREFIX + dateKey);
-    if (!raw) return freshRun(dateKey, promptId);
+    if (!raw) return freshRun(dateKey, promptIds);
     const parsed = JSON.parse(raw) as Partial<DailyRun>;
-    // Discard stale or foreign data (e.g. the prompt rotation changed).
-    if (parsed.version !== 1 || parsed.promptId !== promptId || !Array.isArray(parsed.guesses)) {
-      return freshRun(dateKey, promptId);
+    // Discard stale or foreign data (old single-prompt runs, or the day's set changed).
+    if (
+      parsed.version !== 2 ||
+      !sameSet(parsed.promptIds, promptIds) ||
+      !Array.isArray(parsed.guesses) ||
+      !Array.isArray(parsed.reveals) ||
+      typeof parsed.current !== "number"
+    ) {
+      return freshRun(dateKey, promptIds);
     }
-    return { ...freshRun(dateKey, promptId), ...parsed } as DailyRun;
+    return { ...freshRun(dateKey, promptIds), ...parsed } as DailyRun;
   } catch {
-    return freshRun(dateKey, promptId);
+    return freshRun(dateKey, promptIds);
+  }
+}
+
+/** Wipes the saved run for a day so it can be played again. */
+export function clearRun(dateKey: string): void {
+  try {
+    window.localStorage.removeItem(KEY_PREFIX + dateKey);
+  } catch {
+    // Nothing persisted to clear.
   }
 }
 

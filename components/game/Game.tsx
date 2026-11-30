@@ -1,15 +1,24 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { revealDeepest, submitGuess } from "@/app/actions";
-import { MAX_GUESSES, depthTier, normalizeGuess } from "@/lib/game/rules";
-import { loadRun, saveRun } from "@/lib/game/storage";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
+import { AnimatePresence, useAnimate, useReducedMotion } from "framer-motion";
+import { submitGuess } from "@/app/actions";
+import { HYPE_DEPTH, RARE_DEPTH, randomAnnouncer } from "@/lib/announcers";
+import { clearRun, loadRun, saveRun } from "@/lib/game/storage";
 import type { DailyRun, PublicPrompt } from "@/lib/game/types";
-import { DepthMeter } from "./DepthMeter";
-import { GuessList } from "./GuessList";
+import { hitConfirm, play, rareImpact, type ImpactKind } from "@/lib/sfx";
+import { GuessBar, type Feedback } from "./GuessBar";
+import { GuessLog } from "./GuessLog";
+import { ImpactCallout } from "./ImpactCallout";
+import { Hud } from "./Hud";
+import { PromptCard } from "./PromptCard";
+import { RarityMeter } from "./RarityMeter";
+import { ResultPanel } from "./ResultPanel";
+import { RoundIntro } from "./RoundIntro";
+import { RoundResult } from "./RoundResult";
+import { TIERS, rarityTier } from "./rarity";
 
-type Props = { dateKey: string; prompt: PublicPrompt };
+type Props = { dateKey: string; prompts: PublicPrompt[] };
 
 const noopSubscribe = () => () => {};
 
@@ -23,10 +32,10 @@ export function Game(props: Props) {
   return isClient ? <GameBoard {...props} /> : <GameSkeleton />;
 }
 
-type Feedback = { tone: "info" | "error"; text: string } | null;
-
-function GameBoard({ dateKey, prompt }: Props) {
-  const [run, setRun] = useState<DailyRun>(() => loadRun(dateKey, prompt.id));
+function GameBoard({ dateKey, prompts }: Props) {
+  const total = prompts.length;
+  const promptIds = prompts.map((p) => p.id);
+  const [run, setRun] = useState<DailyRun>(() => loadRun(dateKey, promptIds));
   const [input, setInput] = useState("");
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [isPending, startTransition] = useTransition();
@@ -37,217 +46,219 @@ function GameBoard({ dateKey, prompt }: Props) {
     saveRun(next);
   };
 
+  const current = Math.min(run.current, total - 1);
+  const prompt = prompts[current];
+  const currentGuess = run.guesses[current];
+  /** The one guess for this question is spent; its result is on screen. */
+  const answered = currentGuess !== undefined;
+
   const correct = run.guesses.filter((g) => g.status === "correct");
-  const lastCorrect = correct.at(-1);
   const score = correct.reduce((sum, g) => sum + g.depth, 0);
   const deepest = correct.reduce<(typeof correct)[number] | undefined>(
     (best, g) => (!best || g.depth > best.depth ? g : best),
     undefined,
   );
-  const guessesLeft = MAX_GUESSES - run.guesses.length;
-
-  const finish = (finished: DailyRun) => {
-    commit(finished);
-    startTransition(async () => {
-      try {
-        const reveal = await revealDeepest(prompt.id);
-        commit({ ...finished, reveal });
-      } catch {
-        // Reveal is a nice-to-have; the run is already saved.
-      }
-    });
-  };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const raw = input.trim();
-    if (!raw || run.finished || isPending) return;
-
-    if (run.guesses.some((g) => normalizeGuess(g.input) === normalizeGuess(raw))) {
-      setFeedback({ tone: "info", text: "You already tried that. No guess used." });
-      return;
-    }
+    if (!raw || run.finished || answered || isPending) return;
 
     startTransition(async () => {
-      const result = await submitGuess(prompt.id, raw).catch(() => null);
-      if (!result) {
+      const outcome = await submitGuess(prompt.id, raw).catch(() => null);
+      if (!outcome) {
         setFeedback({ tone: "error", text: "Couldn't check that guess. Try again." });
         return;
       }
-
-      if (result.status === "correct" && correct.some((g) => g.answerId === result.answerId)) {
-        setFeedback({ tone: "info", text: `${result.name} is already on your board. No guess used.` });
-        setInput("");
-        return;
-      }
-
-      const guesses = [...run.guesses, result];
-      const next: DailyRun = { ...run, guesses };
       setInput("");
       setFeedback(null);
-      if (guesses.length >= MAX_GUESSES) finish({ ...next, finished: true });
-      else {
-        commit(next);
-        inputRef.current?.focus();
-      }
+      commit({
+        ...run,
+        guesses: [...run.guesses, outcome.result],
+        reveals: [...run.reveals, outcome.reveal],
+      });
     });
   };
 
+  const nextQuestion = () => {
+    if (current + 1 >= total) commit({ ...run, finished: true });
+    else commit({ ...run, current: current + 1 });
+  };
+
+  // ----- Presentation: intro, callouts, sound, reset -----
+  const reduceMotion = useReducedMotion();
+  const [rootRef, animateRoot] = useAnimate<HTMLDivElement>();
+  const [announcer, setAnnouncer] = useState(randomAnnouncer);
+  const [introPlaying, setIntroPlaying] = useState(() => !run.finished);
+  const [resets, setResets] = useState(0);
+  // Guesses already on the board at mount/reset never replay sounds or callouts.
+  const [baseCount, setBaseCount] = useState(() => run.guesses.length);
+  const [dismissedImpact, setDismissedImpact] = useState(0);
+  const soundedCount = useRef(run.guesses.length);
+
+  // One sound per new guess: whiff, hit-confirm, or layered rare impact. Lives here (not in
+  // the overlay) so it still plays when reduced motion skips the visuals.
+  useEffect(() => {
+    const n = run.guesses.length;
+    const prev = soundedCount.current;
+    soundedCount.current = n;
+    if (n <= prev) return;
+    const g = run.guesses[n - 1];
+    if (g.status === "wrong") play("whiff");
+    else if (g.depth >= RARE_DEPTH) rareImpact(impactKind(g.depth));
+    else hitConfirm(TIERS.indexOf(rarityTier(g.depth)));
+  }, [run.guesses]);
+
+  // Hitstop: hold the board slightly scaled and perfectly still...
+  const freeze = () => {
+    if (!rootRef.current) return;
+    animateRoot(rootRef.current, { scale: 1.012, x: 0, y: 0 }, { duration: 0 });
+  };
+  // ...then release into a sharp, damped shake.
+  const shake = () => {
+    if (!rootRef.current) return;
+    animateRoot(
+      rootRef.current,
+      { scale: 1, x: [0, -16, 13, -9, 6, -3, 1, 0], y: [0, 5, -4, 2, -1, 0, 0, 0] },
+      { duration: 0.38, ease: "easeOut", scale: { duration: 0.08 } },
+    );
+  };
+
+  const endIntro = () => {
+    setIntroPlaying(false);
+    inputRef.current?.focus();
+  };
+
+  const resetRun = () => {
+    clearRun(dateKey);
+    const fresh = loadRun(dateKey, promptIds);
+    soundedCount.current = 0;
+    setRun(fresh);
+    setInput("");
+    setFeedback(null);
+    setBaseCount(0);
+    setDismissedImpact(0);
+    setResets((r) => r + 1);
+    setAnnouncer(randomAnnouncer());
+    setIntroPlaying(true);
+  };
+
+  // Presentation-only derivations for the meter and callouts.
+  const lastGuess = run.guesses.at(-1);
+  const meterHit = currentGuess?.status === "correct" ? currentGuess : undefined;
+  const impact =
+    !reduceMotion &&
+    lastGuess?.status === "correct" &&
+    lastGuess.depth >= RARE_DEPTH &&
+    run.guesses.length > baseCount &&
+    dismissedImpact !== run.guesses.length
+      ? lastGuess
+      : null;
+
   return (
-    <div className="flex w-full flex-col gap-8">
-      <header className="flex flex-col gap-2 text-center">
-        <span className="font-mono text-xs uppercase tracking-[0.25em] text-zinc-500">
-          Daily · {dateKey} · {prompt.game}
-        </span>
-        <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">{prompt.question}</h1>
-        <p className="text-sm text-zinc-400">
-          Go deep: obscure answers score more. {prompt.answerCount} valid answers on the board.
-        </p>
-      </header>
+    <>
+      {/* Overlays sit outside the shaken container so transforms never re-anchor them. */}
+      <AnimatePresence>
+        {introPlaying && <RoundIntro key={`intro-${resets}`} style={announcer} onDone={endIntro} />}
+      </AnimatePresence>
+      <AnimatePresence>
+        {impact && !introPlaying && (
+          <ImpactCallout
+            key={`impact-${resets}-${run.guesses.length}`}
+            kind={impactKind(impact.depth)}
+            style={announcer}
+            onHitstop={freeze}
+            onRelease={shake}
+            onDone={() => setDismissedImpact(run.guesses.length)}
+          />
+        )}
+      </AnimatePresence>
 
-      <div className="flex flex-col items-center gap-8 sm:flex-row sm:items-start">
-        <DepthMeter depth={lastCorrect?.depth ?? null} diveKey={correct.length} />
+    <div ref={rootRef} className="flex w-full flex-col gap-5">
 
-        <div className="flex w-full flex-1 flex-col gap-4">
-          {!run.finished ? (
-            <form onSubmit={handleSubmit} className="flex flex-col gap-2">
-              <label htmlFor="guess" className="sr-only">
-                Your answer
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="guess"
-                  ref={inputRef}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  maxLength={80}
-                  autoComplete="off"
-                  autoFocus
-                  disabled={isPending}
-                  placeholder="Type an answer…"
-                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-zinc-900 px-4 py-3 text-white placeholder:text-zinc-600 focus:border-sky-400 focus:outline-none disabled:opacity-60"
-                />
-                <button
-                  type="submit"
-                  disabled={isPending || !input.trim()}
-                  className="rounded-lg bg-sky-500 px-5 font-bold text-zinc-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {isPending ? "…" : "Dive"}
-                </button>
-              </div>
-              <div className="flex items-center justify-between text-xs text-zinc-500">
-                <GuessPips used={run.guesses.length} />
-                <button
-                  type="button"
-                  onClick={() => finish({ ...run, finished: true })}
-                  disabled={isPending || run.guesses.length === 0}
-                  className="underline-offset-2 hover:text-zinc-300 hover:underline disabled:invisible"
-                >
-                  End run
-                </button>
-              </div>
-              <AnimatePresence>
-                {feedback && (
-                  <motion.p
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
-                    className={feedback.tone === "error" ? "text-sm text-red-400" : "text-sm text-zinc-400"}
-                  >
-                    {feedback.text}
-                  </motion.p>
-                )}
-              </AnimatePresence>
-            </form>
-          ) : (
-            <Summary score={score} deepest={deepest?.name} deepestDepth={deepest?.depth} run={run} />
-          )}
+      <Hud
+        guesses={run.guesses}
+        total={total}
+        current={current}
+        bestDepth={deepest?.depth ?? null}
+        score={score}
+        finished={run.finished}
+      />
 
-          <GuessList guesses={run.guesses} />
-          {!run.finished && guessesLeft === MAX_GUESSES && (
-            <p className="text-sm text-zinc-600">
-              {MAX_GUESSES} guesses. Wrong answers use one up; repeats don&apos;t.
-            </p>
-          )}
-        </div>
+      <div className="flex flex-col gap-5 pt-3 sm:pt-6">
+        {run.finished ? (
+          <ResultPanel
+            dateKey={dateKey}
+            total={total}
+            guesses={run.guesses}
+            score={score}
+            deepest={deepest}
+            onRunback={resetRun}
+            runbackDisabled={isPending}
+          />
+        ) : (
+          <>
+            <PromptCard key={prompt.id} dateKey={dateKey} prompt={prompt} total={total} />
+            <RarityMeter last={meterHit} diveKey={run.guesses.length} pending={isPending} />
+            {answered ? (
+              <RoundResult
+                key={`result-${resets}-${current}`}
+                guess={currentGuess}
+                reveal={run.reveals[current] ?? []}
+                isLast={current + 1 >= total}
+                onNext={nextQuestion}
+              />
+            ) : (
+              <GuessBar
+                key={`bar-${resets}-${current}`}
+                onReset={resetRun}
+                input={input}
+                onInputChange={setInput}
+                onSubmit={handleSubmit}
+                inputRef={inputRef}
+                isPending={isPending}
+                questionsLeft={total - current}
+                total={total}
+                canReset={run.guesses.length > 0}
+                feedback={feedback}
+              />
+            )}
+          </>
+        )}
+
+        <GuessLog guesses={run.guesses} questions={prompts.map((p) => p.question)} />
       </div>
     </div>
+    </>
   );
 }
 
-function GuessPips({ used }: { used: number }) {
-  return (
-    <div className="flex items-center gap-1.5" aria-label={`${MAX_GUESSES - used} guesses left`}>
-      {Array.from({ length: MAX_GUESSES }, (_, i) => (
-        <motion.span
-          key={i}
-          className="h-2.5 w-2.5 rounded-full"
-          animate={{ backgroundColor: i < used ? "#3f3f46" : "#38bdf8", scale: i === used - 1 ? [1.6, 1] : 1 }}
-          transition={{ duration: 0.3 }}
-        />
-      ))}
-      <span className="ml-1">{MAX_GUESSES - used} left</span>
-    </div>
-  );
+/** Rare (80–94) gets "JUST FRAME!"; Epic and Krillion get the announcer callout. */
+function impactKind(depth: number): ImpactKind {
+  if (rarityTier(depth).isKrillion) return "krillion";
+  return depth >= HYPE_DEPTH ? "epic" : "rare";
 }
 
-function Summary({
-  score,
-  deepest,
-  deepestDepth,
-  run,
-}: {
-  score: number;
-  deepest?: string;
-  deepestDepth?: number;
-  run: DailyRun;
-}) {
-  return (
-    <motion.section
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col gap-3 rounded-xl border border-white/10 bg-zinc-900/80 p-4"
-    >
-      <div className="flex items-baseline justify-between">
-        <span className="text-sm uppercase tracking-widest text-zinc-400">Run complete</span>
-        <span className="font-mono text-2xl font-black text-white">
-          {score}
-          <span className="text-sm font-normal text-zinc-500"> / {MAX_GUESSES * 100}</span>
-        </span>
-      </div>
-      {deepest !== undefined && deepestDepth !== undefined && (
-        <p className="text-sm text-zinc-300">
-          Deepest dive: <strong className="text-white">{deepest}</strong>{" "}
-          <span style={{ color: depthTier(deepestDepth).color }}>({deepestDepth})</span>
-        </p>
-      )}
-      {run.reveal && run.reveal.length > 0 && (
-        <div className="text-sm text-zinc-400">
-          <span className="text-xs uppercase tracking-widest text-zinc-500">Deepest on the board</span>
-          <ul className="mt-1 flex flex-col gap-0.5">
-            {run.reveal.map((a) => (
-              <li key={a.name} className="flex justify-between">
-                <span>{a.name}</span>
-                <span className="font-mono" style={{ color: depthTier(a.depth).color }}>
-                  {a.depth}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <p className="text-xs text-zinc-500">A new prompt drops at 00:00 UTC.</p>
-    </motion.section>
-  );
+function SkeletonBlock({ className }: { className: string }) {
+  return <div className={`border border-line bg-ink-900 ${className}`} />;
 }
 
 export function GameSkeleton() {
   return (
-    <div className="flex w-full animate-pulse flex-col gap-8" aria-busy="true">
-      <div className="mx-auto h-24 w-full max-w-md rounded-lg bg-zinc-900" />
-      <div className="flex flex-col items-center gap-8 sm:flex-row sm:items-start">
-        <div className="h-72 w-14 rounded-xl bg-zinc-900" />
-        <div className="h-12 w-full flex-1 rounded-lg bg-zinc-900" />
+    <div className="flex w-full animate-pulse flex-col gap-5" aria-busy="true" aria-label="Loading today's prompt">
+      <div className="-mx-4 flex items-center justify-between border-b border-line px-4 py-2.5">
+        <SkeletonBlock className="h-12 w-20" />
+        <SkeletonBlock className="h-8 w-28" />
+        <SkeletonBlock className="h-12 w-20" />
+      </div>
+      <div className="flex flex-col gap-5 pt-3 sm:pt-6">
+        <SkeletonBlock className="h-44 sm:h-52" />
+        <SkeletonBlock className="h-48" />
+        <div className="flex items-center gap-3">
+          <div className="h-14 w-14 rounded-full border-4 border-line" />
+          <SkeletonBlock className="h-14 flex-1" />
+          <SkeletonBlock className="h-14 w-24" />
+        </div>
       </div>
     </div>
   );

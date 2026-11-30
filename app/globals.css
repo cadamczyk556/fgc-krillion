@@ -1,22 +1,81 @@
 @import "tailwindcss";
 
+@theme inline {
+  /* Surfaces */
+  --color-ink-950: #05080f;
+  --color-ink-900: #0b1220;
+  --color-ink-800: #131d33;
+  --color-line: #24344f;
+  --color-line-strong: #3b5379;
+
+  /* Text + signals */
+  --color-fg: #f2f6fc;
+  --color-muted: #93a6c6;
+  --color-signal: #22d3ee;
+  --color-accent: #ff2e63;
+  --color-miss: #f87171;
+
+  /* Rarity tiers (mirrors components/game/rarity.ts) */
+  --color-tier-common: #94a3b8;
+  --color-tier-uncommon: #4ade80;
+  --color-tier-rare: #22d3ee;
+  --color-tier-epic: #ffb020;
+  --color-tier-krillion: #ff2e63;
+
+  /* Type */
+  --font-display: var(--font-chakra), "Arial Narrow", system-ui, sans-serif;
+  --font-sans: var(--font-chakra), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
 :root {
-  --background: #09090b;
-  --foreground: #ededed;
   color-scheme: dark;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/* Training-stage backdrop: minor/major grid, edge vignette, and a dark pool under the
+   centered column so text and rarity colours always sit on near-solid ink. */
+body {
+  background-color: #05080f;
+  background-image:
+    /* column pool */
+    radial-gradient(ellipse 46rem 70% at 50% 40%, rgb(5 8 15 / 0.85), transparent 75%),
+    /* edge vignette */
+    radial-gradient(ellipse at center, transparent 55%, rgb(0 0 0 / 0.6) 100%),
+    /* faint cyan stage light */
+    radial-gradient(ellipse 120% 60% at 50% 0%, rgb(34 211 238 / 0.05), transparent 55%),
+    /* major grid, every 120px */
+    linear-gradient(to right, rgb(147 166 198 / 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(147 166 198 / 0.07) 1px, transparent 1px),
+    /* minor grid, every 24px */
+    linear-gradient(to right, rgb(147 166 198 / 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(147 166 198 / 0.035) 1px, transparent 1px);
+  background-size: auto, auto, auto, 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  background-position: center;
+  background-attachment: fixed;
+  color: #f2f6fc;
+  font-family: var(--font-chakra), system-ui, sans-serif;
 }
 
-body {
-  background:
-    radial-gradient(ellipse at top, rgb(56 189 248 / 0.08), transparent 60%),
-    var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans), system-ui, sans-serif;
+/* CRT scanlines over everything, never intercepting clicks. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgb(255 255 255 / 0.025) 0 1px, transparent 1px 3px);
+  z-index: 50;
+}
+
+::selection {
+  background: #ff2e63;
+  color: #05080f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
