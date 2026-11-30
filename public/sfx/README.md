@@ -13,20 +13,18 @@ below, and they're picked up automatically. No code changes needed.
 | id | plays when |
 |---|---|
 | `gg-heaven-or-hell`, `gg-duel-1`, `gg-lets-rock` | Guilty Gear round intro (cards 1–3) |
-| `gg-counter` | Guilty Gear rare-answer callout |
 | `tekken-get-ready`, `tekken-round-1`, `tekken-fight` | Tekken round intro |
-| `tekken-dorya` | Tekken rare-answer callout |
 | `sf-round-1`, `sf-ready`, `sf-fight` | Street Fighter round intro |
-| `sf-perfect` | Street Fighter rare-answer callout |
 | `bb-wheel-of-fate`, `bb-rebel-1`, `bb-action` | BlazBlue round intro |
-| `bb-astral-finish` | BlazBlue rare-answer callout |
+| `callout-happy-birthday` | Grand Finals answer callout ("Happy Birthday!") |
+| `callout-evo-moment` | EVO Champ answer callout ("EVO Moment!") |
 | `egg-fireball` | Home page ↓ → P easter egg |
 
 ## Sound cues (optional: synthesized if missing)
 
 `coin`, `whoosh`, `impact`, `lockIn` (guess submitted), `whiff` (invalid guess), `splash`, `blip`, `fireball`
 
-Hit-confirm and the Rare/Krillion impact + victory chime are always synthesized.
+Hit-confirm and the Top 8 / EVO Champ impact + victory chime are always synthesized.
 
 ## Tips
 

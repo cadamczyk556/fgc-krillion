@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, type FormEvent, type RefObject } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { AnimatePresence, motion, useAnimate, useReducedMotion } from "framer-motion";
 import { play } from "@/lib/sfx";
 
 export type Feedback = { tone: "info" | "error"; text: string } | null;
@@ -13,11 +13,13 @@ type Props = {
   onReset: () => void;
   inputRef: RefObject<HTMLInputElement | null>;
   isPending: boolean;
-  /** Questions left including this one, out of total. */
-  questionsLeft: number;
-  total: number;
+  /** Time left on this question, and the full allowance, in ms. */
+  msLeft: number;
+  totalMs: number;
   canReset: boolean;
   feedback: Feedback;
+  /** Bumps on every attempt that isn't on the board: shake the bar. */
+  missKey: number;
 };
 
 export function GuessBar({
@@ -27,13 +29,29 @@ export function GuessBar({
   onReset,
   inputRef,
   isPending,
-  questionsLeft,
-  total,
+  msLeft,
+  totalMs,
   canReset,
   feedback,
+  missKey,
 }: Props) {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const message = feedback;
+  const reduceMotion = useReducedMotion();
+  const [scope, animateScope] = useAnimate<HTMLDivElement>();
+  const lastMissKey = useRef(missKey);
+
+  // Shake + coral flash on each attempt that isn't on the board.
+  useEffect(() => {
+    if (missKey === lastMissKey.current) return;
+    lastMissKey.current = missKey;
+    play("whiff");
+    inputRef.current?.focus();
+    inputRef.current?.select();
+    if (reduceMotion || !scope.current) return;
+    animateScope(scope.current, { x: [0, -10, 10, -6, 6, 0] }, { duration: 0.35 });
+    animateScope("[data-flash]", { opacity: [1, 0] }, { duration: 0.6 });
+  }, [missKey, reduceMotion, animateScope, scope, inputRef]);
 
   return (
     <form
@@ -44,8 +62,8 @@ export function GuessBar({
       }}
       className="flex flex-col gap-3"
     >
-      <div className="flex items-center gap-3">
-        <Dial left={questionsLeft} total={total} />
+      <div ref={scope} className="flex items-center gap-3">
+        <Timer msLeft={msLeft} totalMs={totalMs} />
 
         <div className="relative min-w-0 flex-1">
           <label htmlFor="guess" className="sr-only">
@@ -62,9 +80,10 @@ export function GuessBar({
             spellCheck={false}
             autoFocus
             disabled={isPending}
-            placeholder="one shot: your answer…"
+            placeholder="type an answer…"
             className="h-14 w-full border-2 border-signal/60 bg-ink-900 px-4 font-mono text-lg text-fg placeholder:text-muted/70 focus:border-signal focus:shadow-[0_0_0_3px_#22d3ee33] focus:outline-none disabled:opacity-60"
           />
+          <span data-flash aria-hidden className="pointer-events-none absolute inset-0 border-2 border-miss opacity-0" />
         </div>
 
         <button
@@ -72,7 +91,7 @@ export function GuessBar({
           disabled={isPending || !input.trim()}
           className="h-14 shrink-0 bg-accent px-5 font-display text-lg font-bold uppercase tracking-[0.2em] text-ink-950 shadow-[3px_3px_0_0_#7a1530] transition-transform hover:brightness-110 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-40 sm:px-7"
         >
-          {isPending ? "···" : "Dive"}
+          {isPending ? "···" : "Enter"}
         </button>
       </div>
 
@@ -128,10 +147,17 @@ export function GuessBar({
 const R = 22;
 const CIRC = 2 * Math.PI * R;
 
-function Dial({ left, total }: { left: number; total: number }) {
-  const color = left <= 1 ? "#ff2e63" : "#22d3ee";
+/** Countdown ring: drains over the question's time, turns red for the last 5 seconds. */
+function Timer({ msLeft, totalMs }: { msLeft: number; totalMs: number }) {
+  const seconds = Math.max(0, Math.ceil(msLeft / 1000));
+  const urgent = seconds <= 5;
+  const color = urgent ? "#ff2e63" : "#22d3ee";
   return (
-    <div className="relative grid h-14 w-14 shrink-0 place-items-center" aria-label={`${left} questions left`}>
+    <div
+      className="relative grid h-14 w-14 shrink-0 place-items-center"
+      role="timer"
+      aria-label={`${seconds} seconds left`}
+    >
       <svg viewBox="0 0 56 56" className="absolute inset-0 -rotate-90" aria-hidden>
         <circle cx="28" cy="28" r={R} fill="#0b1220" stroke="#24344f" strokeWidth="4" />
         <motion.circle
@@ -143,13 +169,19 @@ function Dial({ left, total }: { left: number; total: number }) {
           strokeWidth="4"
           strokeDasharray={CIRC}
           initial={false}
-          animate={{ strokeDashoffset: CIRC * (1 - left / Math.max(1, total)) }}
-          transition={{ type: "spring", stiffness: 200, damping: 24 }}
+          animate={{ strokeDashoffset: CIRC * (1 - Math.max(0, msLeft) / totalMs) }}
+          transition={{ duration: 0.25, ease: "linear" }}
         />
       </svg>
-      <span className="relative font-mono text-xl font-bold tabular-nums" style={{ color }}>
-        {left}
-      </span>
+      <motion.span
+        key={urgent ? seconds : "calm"}
+        initial={urgent ? { scale: 1.4 } : false}
+        animate={{ scale: 1 }}
+        className="relative font-mono text-xl font-bold tabular-nums"
+        style={{ color }}
+      >
+        {seconds}
+      </motion.span>
     </div>
   );
 }

@@ -18,7 +18,7 @@ const jetbrains = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: "FGC Krillion",
-  description: "A daily fighting-game trivia dive. Obscure answers score deeper.",
+  description: "Daily fighting-game trivia. Enter the bracket: obscure answers go further.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

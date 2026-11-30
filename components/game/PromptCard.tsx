@@ -28,7 +28,7 @@ export function PromptCard({
         {prompt.question}
       </h1>
       <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs uppercase tracking-[0.2em] text-muted">
-        <span>▼ rarer answers sink deeper ▼</span>
+        <span>▲ rarer answers go further in the bracket ▲</span>
         <span className="text-line-strong">/</span>
         <span>{prompt.answerCount} on the board</span>
       </p>

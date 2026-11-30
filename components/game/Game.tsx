@@ -1,18 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
-import { AnimatePresence, useAnimate, useReducedMotion } from "framer-motion";
-import { submitGuess } from "@/app/actions";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
+import { AnimatePresence, motion, useAnimate, useReducedMotion } from "framer-motion";
+import { forfeitQuestion, submitGuess } from "@/app/actions";
 import { HYPE_DEPTH, RARE_DEPTH, randomAnnouncer } from "@/lib/announcers";
+import { normalizeGuess, QUESTION_TIME_MS, tierForDepth } from "@/lib/game/rules";
 import { clearRun, loadRun, saveRun } from "@/lib/game/storage";
-import type { DailyRun, PublicPrompt } from "@/lib/game/types";
+import type { DailyRun, GuessResult, PublicPrompt, RevealedAnswer } from "@/lib/game/types";
 import { hitConfirm, play, rareImpact, type ImpactKind } from "@/lib/sfx";
+import { FightStage, type FightStageHandle, type StageCue } from "@/components/stage/FightStage";
+import type { SceneResult } from "@/components/stage/engine/choreography";
+import { matchupFor } from "@/components/stage/engine/fighters";
 import { GuessBar, type Feedback } from "./GuessBar";
 import { GuessLog } from "./GuessLog";
 import { ImpactCallout } from "./ImpactCallout";
 import { Hud } from "./Hud";
 import { PromptCard } from "./PromptCard";
-import { RarityMeter } from "./RarityMeter";
 import { ResultPanel } from "./ResultPanel";
 import { RoundIntro } from "./RoundIntro";
 import { RoundResult } from "./RoundResult";
@@ -59,55 +62,142 @@ function GameBoard({ dateKey, prompts }: Props) {
     undefined,
   );
 
+  // ----- Fight stage: one matchup per question, a scene per guess -----
+  const stageRef = useRef<FightStageHandle>(null);
+  const [cue, setCue] = useState<StageCue>({ key: 0, result: "idle" });
+  /** While a scene plays the board fades back: a little for small hits, mostly for Epic+. */
+  const [scene, setScene] = useState<"none" | "light" | "heavy">("none");
+  /** Guess count whose scene has reached its finishing hit (gates the callout). */
+  const [finishedCount, setFinishedCount] = useState(0);
+  const matchup = useMemo(() => matchupFor(`${dateKey}:${current}`), [dateKey, current]);
+
+  // ----- Question timer: 25s per question; retype until a valid answer or time up -----
+  const [now, setNow] = useState(0);
+  const msLeft = run.deadline === null ? QUESTION_TIME_MS : Math.min(QUESTION_TIME_MS, run.deadline - now);
+  const timeUp = run.deadline !== null && now >= run.deadline;
+  /** Normalized attempts on this question that weren't on the board. */
+  const [tried, setTried] = useState<string[]>([]);
+  const [missKey, setMissKey] = useState(0);
+  const lastAttempt = useRef("");
+  const forfeiting = useRef(false);
+
+  const startTimer = () => {
+    if (run.finished || answered || run.deadline !== null) return;
+    commit({ ...run, deadline: Date.now() + QUESTION_TIME_MS });
+  };
+
+  /** Lock in this question's result and play its fight scene. */
+  const lockIn = (result: GuessResult, reveal: RevealedAnswer[]) => {
+    commit({ ...run, guesses: [...run.guesses, result], reveals: [...run.reveals, reveal], deadline: null });
+    setInput("");
+    setFeedback(null);
+    setTried([]);
+    lastAttempt.current = "";
+    // The fight behind the board: rarer answers get a bigger scene.
+    const scene: SceneResult = result.status === "correct" ? tierForDepth(result.depth) : "miss";
+    setCue((c) => ({ key: c.key + 1, result: scene }));
+    setScene(scene === "epic" || scene === "champ" ? "heavy" : "light");
+  };
+
+  const forfeit = () => {
+    if (forfeiting.current || answered || run.finished || isPending) return;
+    forfeiting.current = true;
+    startTransition(async () => {
+      const out = await forfeitQuestion(prompt.id, lastAttempt.current).catch(() => null);
+      forfeiting.current = false;
+      lockIn(out?.result ?? { status: "wrong", input: lastAttempt.current, timedOut: true }, out?.reveal ?? []);
+    });
+  };
+  const onTick = useEffectEvent(() => {
+    const t = Date.now();
+    setNow(t);
+    if (run.deadline !== null && t >= run.deadline) forfeit();
+  });
+
+  // Tick while a question's clock is running.
+  const clockRunning = run.deadline !== null && !answered && !run.finished;
+  useEffect(() => {
+    if (!clockRunning) return;
+    const id = window.setInterval(() => onTick(), 100);
+    return () => window.clearInterval(id);
+  }, [clockRunning]);
+
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const raw = input.trim();
-    if (!raw || run.finished || answered || isPending) return;
+    if (!raw || run.finished || answered || isPending || timeUp) return;
+    if (tried.includes(normalizeGuess(raw))) {
+      setFeedback({ tone: "info", text: `Already tried “${raw}”. Try something else.` });
+      inputRef.current?.select();
+      return;
+    }
 
     startTransition(async () => {
       const outcome = await submitGuess(prompt.id, raw).catch(() => null);
       if (!outcome) {
-        setFeedback({ tone: "error", text: "Couldn't check that guess. Try again." });
+        setFeedback({ tone: "error", text: "Couldn't check that answer. Try again." });
         return;
       }
-      setInput("");
-      setFeedback(null);
-      commit({
-        ...run,
-        guesses: [...run.guesses, outcome.result],
-        reveals: [...run.reveals, outcome.reveal],
-      });
+      if (outcome.kind === "notOnBoard") {
+        // Not a valid answer: no penalty beyond the clock, retype.
+        lastAttempt.current = raw;
+        setTried((t) => [...t, normalizeGuess(raw)]);
+        setMissKey((k) => k + 1);
+        setFeedback({ tone: "error", text: `✕ “${raw}” isn't on the board. Try again.` });
+        return;
+      }
+      lockIn(outcome.result, outcome.reveal);
     });
   };
 
   const nextQuestion = () => {
-    if (current + 1 >= total) commit({ ...run, finished: true });
-    else commit({ ...run, current: current + 1 });
+    stageRef.current?.skip();
+    setScene("none");
+    setCue((c) => ({ key: c.key + 1, result: "idle" }));
+    setTried([]);
+    setFeedback(null);
+    lastAttempt.current = "";
+    if (current + 1 >= total) commit({ ...run, finished: true, deadline: null });
+    else commit({ ...run, current: current + 1, deadline: Date.now() + QUESTION_TIME_MS });
   };
+
+  // Click, tap or Esc skips a playing scene straight to its result.
+  useEffect(() => {
+    if (scene === "none") return;
+    const skip = () => stageRef.current?.skip();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") skip();
+    };
+    window.addEventListener("pointerdown", skip);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", skip);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [scene]);
 
   // ----- Presentation: intro, callouts, sound, reset -----
   const reduceMotion = useReducedMotion();
   const [rootRef, animateRoot] = useAnimate<HTMLDivElement>();
   const [announcer, setAnnouncer] = useState(randomAnnouncer);
-  const [introPlaying, setIntroPlaying] = useState(() => !run.finished);
+  // The intro plays before a question's clock starts (a fresh run, or a reload between
+  // questions); a reload mid-question resumes the running clock without it.
+  const [introPlaying, setIntroPlaying] = useState(() => !run.finished && run.deadline === null);
   const [resets, setResets] = useState(0);
   // Guesses already on the board at mount/reset never replay sounds or callouts.
   const [baseCount, setBaseCount] = useState(() => run.guesses.length);
   const [dismissedImpact, setDismissedImpact] = useState(0);
-  const soundedCount = useRef(run.guesses.length);
 
-  // One sound per new guess: whiff, hit-confirm, or layered rare impact. Lives here (not in
-  // the overlay) so it still plays when reduced motion skips the visuals.
-  useEffect(() => {
-    const n = run.guesses.length;
-    const prev = soundedCount.current;
-    soundedCount.current = n;
-    if (n <= prev) return;
-    const g = run.guesses[n - 1];
+  // The result sound and callout land on the scene's finishing hit, not on submit. With
+  // reduced motion the stage resolves at once, so the sound still plays.
+  const handleFinisher = () => {
+    const g = run.guesses.at(-1);
+    if (!g) return;
     if (g.status === "wrong") play("whiff");
     else if (g.depth >= RARE_DEPTH) rareImpact(impactKind(g.depth));
     else hitConfirm(TIERS.indexOf(rarityTier(g.depth)));
-  }, [run.guesses]);
+    setFinishedCount(run.guesses.length);
+  };
 
   // Hitstop: hold the board slightly scaled and perfectly still...
   const freeze = () => {
@@ -126,16 +216,22 @@ function GameBoard({ dateKey, prompts }: Props) {
 
   const endIntro = () => {
     setIntroPlaying(false);
+    startTimer();
     inputRef.current?.focus();
   };
 
   const resetRun = () => {
     clearRun(dateKey);
     const fresh = loadRun(dateKey, promptIds);
-    soundedCount.current = 0;
+    stageRef.current?.skip();
+    setScene("none");
+    setCue((c) => ({ key: c.key + 1, result: "idle" }));
+    setFinishedCount(0);
     setRun(fresh);
     setInput("");
     setFeedback(null);
+    setTried([]);
+    lastAttempt.current = "";
     setBaseCount(0);
     setDismissedImpact(0);
     setResets((r) => r + 1);
@@ -143,20 +239,28 @@ function GameBoard({ dateKey, prompts }: Props) {
     setIntroPlaying(true);
   };
 
-  // Presentation-only derivations for the meter and callouts.
+  // Presentation-only derivation for the rare-hit callout.
   const lastGuess = run.guesses.at(-1);
-  const meterHit = currentGuess?.status === "correct" ? currentGuess : undefined;
   const impact =
     !reduceMotion &&
     lastGuess?.status === "correct" &&
     lastGuess.depth >= RARE_DEPTH &&
     run.guesses.length > baseCount &&
+    finishedCount === run.guesses.length &&
     dismissedImpact !== run.guesses.length
       ? lastGuess
       : null;
 
   return (
     <>
+      <FightStage
+        ref={stageRef}
+        matchup={matchup}
+        cue={cue}
+        reducedMotion={Boolean(reduceMotion)}
+        onFinisher={handleFinisher}
+        onSceneEnd={() => setScene("none")}
+      />
       {/* Overlays sit outside the shaken container so transforms never re-anchor them. */}
       <AnimatePresence>
         {introPlaying && <RoundIntro key={`intro-${resets}`} style={announcer} onDone={endIntro} />}
@@ -166,7 +270,6 @@ function GameBoard({ dateKey, prompts }: Props) {
           <ImpactCallout
             key={`impact-${resets}-${run.guesses.length}`}
             kind={impactKind(impact.depth)}
-            style={announcer}
             onHitstop={freeze}
             onRelease={shake}
             onDone={() => setDismissedImpact(run.guesses.length)}
@@ -174,6 +277,11 @@ function GameBoard({ dateKey, prompts }: Props) {
         )}
       </AnimatePresence>
 
+    <motion.div
+      className="relative z-10 w-full"
+      animate={{ opacity: scene === "heavy" ? 0.12 : scene === "light" ? 0.5 : 1 }}
+      transition={{ duration: scene === "none" ? 0.45 : 0.3 }}
+    >
     <div ref={rootRef} className="flex w-full flex-col gap-5">
 
       <Hud
@@ -199,15 +307,17 @@ function GameBoard({ dateKey, prompts }: Props) {
         ) : (
           <>
             <PromptCard key={prompt.id} dateKey={dateKey} prompt={prompt} total={total} />
-            <RarityMeter last={meterHit} diveKey={run.guesses.length} pending={isPending} />
             {answered ? (
-              <RoundResult
-                key={`result-${resets}-${current}`}
-                guess={currentGuess}
-                reveal={run.reveals[current] ?? []}
-                isLast={current + 1 >= total}
-                onNext={nextQuestion}
-              />
+              // Hidden while the fight plays; pops in once the scene ends (or is skipped).
+              scene === "none" && (
+                <RoundResult
+                  key={`result-${resets}-${current}`}
+                  guess={currentGuess}
+                  reveal={run.reveals[current] ?? []}
+                  isLast={current + 1 >= total}
+                  onNext={nextQuestion}
+                />
+              )
             ) : (
               <GuessBar
                 key={`bar-${resets}-${current}`}
@@ -217,8 +327,9 @@ function GameBoard({ dateKey, prompts }: Props) {
                 onSubmit={handleSubmit}
                 inputRef={inputRef}
                 isPending={isPending}
-                questionsLeft={total - current}
-                total={total}
+                msLeft={msLeft}
+                totalMs={QUESTION_TIME_MS}
+                missKey={missKey}
                 canReset={run.guesses.length > 0}
                 feedback={feedback}
               />
@@ -229,13 +340,14 @@ function GameBoard({ dateKey, prompts }: Props) {
         <GuessLog guesses={run.guesses} questions={prompts.map((p) => p.question)} />
       </div>
     </div>
+    </motion.div>
     </>
   );
 }
 
-/** Rare (80–94) gets "JUST FRAME!"; Epic and Krillion get the announcer callout. */
+/** Top 8 (80–94) gets "JUST FRAME!"; Grand Finals "HAPPY BIRTHDAY!"; EVO Champ "EVO MOMENT!". */
 function impactKind(depth: number): ImpactKind {
-  if (rarityTier(depth).isKrillion) return "krillion";
+  if (rarityTier(depth).isChamp) return "champ";
   return depth >= HYPE_DEPTH ? "epic" : "rare";
 }
 

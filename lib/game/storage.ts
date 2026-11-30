@@ -4,7 +4,7 @@ import type { DailyRun } from "./types";
 const KEY_PREFIX = "fgc-krillion:run:";
 
 function freshRun(dateKey: string, promptIds: string[]): DailyRun {
-  return { version: 2, dateKey, promptIds, guesses: [], reveals: [], current: 0, finished: false };
+  return { version: 2, dateKey, promptIds, guesses: [], reveals: [], current: 0, deadline: null, finished: false };
 }
 
 function sameSet(a: unknown, b: string[]): boolean {

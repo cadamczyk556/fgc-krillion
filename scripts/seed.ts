@@ -284,7 +284,7 @@ function expandAliases(name: string, given: string[]): Expanded {
 
 type SeedSource = "pickRate" | "tier" | "position";
 
-/** Midpoint of a tier's band, e.g. rare (80–95) -> 87.5, krillion (99–100) -> 99.5. */
+/** Midpoint of a tier's band, e.g. rare (80–95) -> 87.5, tod (99–100) -> 99.5. */
 function tierMidpoint(id: RarityTierId): number {
   const i = RARITY_TIERS.findIndex((t) => t.id === id);
   const hi = RARITY_TIERS[i + 1]?.min ?? 100;

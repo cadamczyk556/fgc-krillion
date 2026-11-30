@@ -80,7 +80,7 @@ export function ResultPanel({
 
       {deepest && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-base text-muted">
-          Deepest dive
+          Best run
           <strong className="font-display text-lg text-fg">{deepest.name}</strong>
           <TierBadge depth={deepest.depth} />
         </p>

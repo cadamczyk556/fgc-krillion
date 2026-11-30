@@ -2,7 +2,7 @@
 import "server-only";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import type { Prompt, PublicPrompt, RevealedAnswer } from "./types";
-import { depthFromPickRate, FUZZY_MATCH_THRESHOLD, pickRateFromRarity, QUESTIONS_PER_DAY } from "./rules";
+import { FUZZY_MATCH_THRESHOLD, pickRateFromRarity, QUESTIONS_PER_DAY, scoredDepth } from "./rules";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -14,6 +14,8 @@ export type MatchedAnswer = {
   similarity: number;
   /** This player had already found this answer today. */
   alreadyFound: boolean;
+  /** The prompt's rarest answer when the guess was made: scores as EVO Champ (SQL: is_tod). */
+  isChamp: boolean;
 };
 
 type PromptRow = { id: string; prompt_date: string; position: number; game: string; question: string };
@@ -101,20 +103,27 @@ export async function matchAnswer(
     pickRate: pickRateFromRarity(hit.rarity_score),
     similarity: hit.similarity,
     alreadyFound: hit.already_found,
+    // Older database function (before the TOD migration) has no is_tod column.
+    isChamp: hit.is_tod ?? false,
   };
 }
 
-/** The rarest answers on a prompt's board, revealed once its guess is spent. */
+/**
+ * The rarest answers on a prompt's board, revealed once its question is over. The first is
+ * the prompt's EVO Champ answer; same ordering as match_guess so the two always agree.
+ */
 export async function deepestAnswers(promptId: string, count: number): Promise<RevealedAnswer[]> {
   const { data, error } = await supabaseAdmin()
     .from("answers")
     .select("canonical_name, rarity_score")
     .eq("prompt_id", promptId)
     .order("rarity_score", { ascending: false })
+    .order("seed_rarity", { ascending: false, nullsFirst: false })
+    .order("canonical_name")
     .limit(count);
   if (error) throw new Error(`deepestAnswers failed: ${error.message}`);
-  return data.map((a) => {
+  return data.map((a, i) => {
     const pickRate = pickRateFromRarity(a.rarity_score);
-    return { name: a.canonical_name, pickRate, depth: depthFromPickRate(pickRate) };
+    return { name: a.canonical_name, pickRate, depth: scoredDepth(pickRate, i === 0) };
   });
 }

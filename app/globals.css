@@ -20,7 +20,7 @@
   --color-tier-uncommon: #4ade80;
   --color-tier-rare: #22d3ee;
   --color-tier-epic: #ffb020;
-  --color-tier-krillion: #ff2e63;
+  --color-tier-champ: #ff2e63;
 
   /* Type */
   --font-display: var(--font-chakra), "Arial Narrow", system-ui, sans-serif;

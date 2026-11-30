@@ -1,7 +1,10 @@
 // Shared game rules. Safe to import from both server and client.
 
-/** Questions in a daily set (prompts.position is 1..7). One guess per question. */
+/** Questions in a daily set (prompts.position is 1..7). */
 export const QUESTIONS_PER_DAY = 7;
+
+/** Time per question. Answers not on the board can be retyped until it runs out. */
+export const QUESTION_TIME_MS = 25_000;
 
 /**
  * Minimum pg_trgm similarity (0–1) for a guess to match an answer or alias.
@@ -19,7 +22,7 @@ export const RARITY_TIERS = [
   { id: "uncommon", min: 50 },
   { id: "rare", min: 80 },
   { id: "epic", min: 95 },
-  { id: "krillion", min: 99 },
+  { id: "champ", min: 99 },
 ] as const;
 
 export type RarityTierId = (typeof RARITY_TIERS)[number]["id"];
@@ -32,9 +35,20 @@ export function tierForDepth(depth: number): RarityTierId {
   return RARITY_TIERS[0].id;
 }
 
+/** Depth of the one EVO Champ answer on each prompt: the board's rarest answer. */
+export const CHAMP_DEPTH = 100;
+
+/** Every other answer is capped just below EVO Champ, so each prompt has exactly one. */
+export const MAX_NON_CHAMP_DEPTH = 98;
+
 /** Depth = how obscure an answer is: 100 − pick rate, clamped to 0–100. */
 export function depthFromPickRate(pickRate: number): number {
   return Math.max(0, Math.min(100, Math.round(100 - pickRate)));
+}
+
+/** The depth an answer scores: EVO Champ if it's the prompt's rarest, otherwise capped below it. */
+export function scoredDepth(pickRate: number, isChamp: boolean): number {
+  return isChamp ? CHAMP_DEPTH : Math.min(MAX_NON_CHAMP_DEPTH, depthFromPickRate(pickRate));
 }
 
 /** answers.rarity_score is 0–100 with higher = rarer, so pick rate is its complement. */

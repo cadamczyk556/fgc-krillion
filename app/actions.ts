@@ -2,15 +2,17 @@
 
 import { deepestAnswers, getPrompt, matchAnswer } from "@/lib/game/prompts";
 import { getPlayerId } from "@/lib/game/player";
-import { depthFromPickRate } from "@/lib/game/rules";
-import type { GuessOutcome, GuessResult } from "@/lib/game/types";
+import { scoredDepth } from "@/lib/game/rules";
+import { supabaseAdmin } from "@/lib/supabase/server";
+import type { ForfeitOutcome, GuessOutcome } from "@/lib/game/types";
 
 const MAX_INPUT_LENGTH = 80;
 const REVEAL_COUNT = 3;
 
 /**
- * Scores the single guess on one question and reveals that question's rarest answers.
- * The reveal only comes back with a guess, so a player can't peek before answering.
+ * Checks one attempt at a question. A valid answer locks the question in and reveals its
+ * rarest answers. Anything not on the board reveals nothing, so the player can retype
+ * without being able to peek at the answers.
  */
 export async function submitGuess(promptId: string, raw: string): Promise<GuessOutcome> {
   if (!(await getPrompt(promptId))) throw new Error("Unknown prompt");
@@ -18,20 +20,41 @@ export async function submitGuess(promptId: string, raw: string): Promise<GuessO
   const input = raw.trim().slice(0, MAX_INPUT_LENGTH);
   if (!input) throw new Error("Empty guess");
   const playerId = await getPlayerId();
-  const [answer, reveal] = await Promise.all([
-    matchAnswer(promptId, playerId, input),
-    deepestAnswers(promptId, REVEAL_COUNT),
-  ]);
+  const answer = await matchAnswer(promptId, playerId, input);
+  if (!answer) return { kind: "notOnBoard", input };
 
-  const result: GuessResult = answer
-    ? {
-        status: "correct",
-        input,
-        answerId: answer.id,
-        name: answer.name,
-        pickRate: answer.pickRate,
-        depth: depthFromPickRate(answer.pickRate),
-      }
-    : { status: "wrong", input };
-  return { result, reveal };
+  return {
+    kind: "hit",
+    result: {
+      status: "correct",
+      input,
+      answerId: answer.id,
+      name: answer.name,
+      pickRate: answer.pickRate,
+      depth: scoredDepth(answer.pickRate, answer.isChamp),
+    },
+    reveal: await deepestAnswers(promptId, REVEAL_COUNT),
+  };
+}
+
+/**
+ * The question timer ran out. Records that this player played the prompt (so they count
+ * toward every answer's pick rate) and reveals the rarest answers.
+ */
+export async function forfeitQuestion(promptId: string, lastInput: string): Promise<ForfeitOutcome> {
+  if (!(await getPrompt(promptId))) throw new Error("Unknown prompt");
+  const playerId = await getPlayerId();
+  const db = supabaseAdmin();
+
+  const { error } = await db
+    .from("daily_submissions")
+    .insert({ prompt_id: promptId, player_id: playerId, raw_input: "(time up)" });
+  if (error) throw new Error(`forfeit failed: ${error.message}`);
+  const { error: rpcError } = await db.rpc("refresh_rarity", { p_prompt_id: promptId });
+  if (rpcError) throw new Error(`refresh_rarity failed: ${rpcError.message}`);
+
+  return {
+    result: { status: "wrong", input: lastInput.trim().slice(0, MAX_INPUT_LENGTH), timedOut: true },
+    reveal: await deepestAnswers(promptId, REVEAL_COUNT),
+  };
 }

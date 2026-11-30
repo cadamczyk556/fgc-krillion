@@ -1,4 +1,4 @@
-// Round-start and rare-answer callouts, shown as text homages to classic FGC announcers.
+// Round-start cards (text homages to classic FGC announcers) and the big-hit callouts.
 // Each line's `id` is also the file name of an optional clip in public/sfx/ (e.g.
 // public/sfx/gg-lets-rock.mp3). Without a clip the line is shown but not voiced.
 
@@ -8,7 +8,15 @@ export type AnnouncerStyle = {
   id: "gg" | "tekken" | "sf" | "bb";
   tribute: string;
   cards: AnnouncerLine[];
-  callout: AnnouncerLine;
+};
+
+/**
+ * Big-hit callouts, the same whoever is announcing. Each id is also an optional clip in
+ * public/sfx/ (e.g. public/sfx/callout-happy-birthday.mp3).
+ */
+export const IMPACT_LINES: Record<"epic" | "champ", AnnouncerLine> = {
+  epic: { id: "callout-happy-birthday", text: "Happy Birthday!" },
+  champ: { id: "callout-evo-moment", text: "EVO Moment!" },
 };
 
 export const ANNOUNCERS: AnnouncerStyle[] = [
@@ -20,7 +28,6 @@ export const ANNOUNCERS: AnnouncerStyle[] = [
       { id: "gg-duel-1", text: "Duel 1" },
       { id: "gg-lets-rock", text: "Let's Rock" },
     ],
-    callout: { id: "gg-counter", text: "Counter" },
   },
   {
     id: "tekken",
@@ -30,7 +37,6 @@ export const ANNOUNCERS: AnnouncerStyle[] = [
       { id: "tekken-round-1", text: "Round 1" },
       { id: "tekken-fight", text: "Fight!" },
     ],
-    callout: { id: "tekken-dorya", text: "Dorya!!" },
   },
   {
     id: "sf",
@@ -40,7 +46,6 @@ export const ANNOUNCERS: AnnouncerStyle[] = [
       { id: "sf-ready", text: "Ready?" },
       { id: "sf-fight", text: "Fight!" },
     ],
-    callout: { id: "sf-perfect", text: "Perfect" },
   },
   {
     id: "bb",
@@ -50,7 +55,6 @@ export const ANNOUNCERS: AnnouncerStyle[] = [
       { id: "bb-rebel-1", text: "Rebel 1" },
       { id: "bb-action", text: "Action!" },
     ],
-    callout: { id: "bb-astral-finish", text: "Astral Finish" },
   },
 ];
 
@@ -61,8 +65,8 @@ export function randomAnnouncer(): AnnouncerStyle {
   return ANNOUNCERS[Math.floor(Math.random() * ANNOUNCERS.length)];
 }
 
-/** Depth at which a hit earns hitstop + screen shake + a quick "JUST FRAME!" flash (Rare and up). */
+/** Depth at which a hit earns hitstop + screen shake + a quick "JUST FRAME!" flash (Top 8 and up). */
 export const RARE_DEPTH = 80;
 
-/** Depth at which the flash becomes the full announcer callout (Epic and One in a Krillion). */
+/** Depth at which the flash becomes a full callout: "Happy Birthday!" (Grand Finals) and "EVO Moment!" (EVO Champ). */
 export const HYPE_DEPTH = 95;

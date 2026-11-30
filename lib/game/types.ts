@@ -36,12 +36,26 @@ export type GuessResult =
       pickRate: number;
       depth: number;
     }
-  | { status: "wrong"; input: string };
+  | {
+      status: "wrong";
+      /** The last attempt before time ran out ("" if none). */
+      input: string;
+      /** The 25s question timer expired without a valid answer. */
+      timedOut?: boolean;
+    };
 
 export type RevealedAnswer = { name: string; pickRate: number; depth: number };
 
-/** What submitGuess returns: the verdict plus that question's rarest answers. */
-export type GuessOutcome = { result: GuessResult; reveal: RevealedAnswer[] };
+/**
+ * What submitGuess returns. A hit locks the question and reveals its rarest answers; an
+ * answer that isn't on the board just asks for another try (and reveals nothing).
+ */
+export type GuessOutcome =
+  | { kind: "hit"; result: Extract<GuessResult, { status: "correct" }>; reveal: RevealedAnswer[] }
+  | { kind: "notOnBoard"; input: string };
+
+/** What forfeitQuestion returns when the timer runs out. */
+export type ForfeitOutcome = { result: Extract<GuessResult, { status: "wrong" }>; reveal: RevealedAnswer[] };
 
 /** One day's run through the question set, persisted in localStorage. */
 export type DailyRun = {
@@ -49,11 +63,13 @@ export type DailyRun = {
   dateKey: string;
   /** Today's prompt ids in question order; a different set invalidates the run. */
   promptIds: string[];
-  /** guesses[i] is the single guess on question i. */
+  /** guesses[i] is the locked-in result of question i (first valid answer, or time up). */
   guesses: GuessResult[];
   /** reveals[i] is question i's rarest answers, shown after its guess. */
   reveals: RevealedAnswer[][];
   /** Question on screen. Equal to guesses.length while answering it; one less while its result shows. */
   current: number;
+  /** When the current question's timer runs out (epoch ms); null until it starts. */
+  deadline: number | null;
   finished: boolean;
 };

@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { ClipRow } from "@/components/sfx/ClipRow";
-import { ANNOUNCERS, EXTRA_LINES } from "@/lib/announcers";
+import { ANNOUNCERS, EXTRA_LINES, IMPACT_LINES } from "@/lib/announcers";
 import { CUES } from "@/lib/sfx";
 import { getSfxManifest } from "@/lib/sfx-manifest";
 
@@ -12,8 +12,12 @@ export default function SfxCheckPage() {
   const groups = [
     ...ANNOUNCERS.map((a) => ({
       title: `${a.tribute} announcer`,
-      rows: [...a.cards, a.callout].map((l) => ({ id: l.id, label: l.text })),
+      rows: a.cards.map((l) => ({ id: l.id, label: l.text })),
     })),
+    {
+      title: "Big-hit callouts",
+      rows: Object.values(IMPACT_LINES).map((l) => ({ id: l.id, label: l.text })),
+    },
     { title: "Easter eggs", rows: EXTRA_LINES.map((l) => ({ id: l.id, label: l.text })) },
     {
       title: "Sound cues (optional: synthesized if missing)",

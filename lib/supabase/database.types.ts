@@ -81,6 +81,7 @@ export type Database = {
           rarity_score: number;
           similarity: number;
           already_found: boolean;
+          is_tod: boolean;
         }[];
       };
       normalize_guess: { Args: { input: string }; Returns: string };

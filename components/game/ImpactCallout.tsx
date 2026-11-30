@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { motion } from "framer-motion";
-import type { AnnouncerStyle } from "@/lib/announcers";
+import { IMPACT_LINES } from "@/lib/announcers";
 import { announce, clipDuration, type ImpactKind } from "@/lib/sfx";
 
 /** Frame-freeze length before the shake releases, like fighting-game hitstop. */
@@ -11,12 +11,11 @@ export const HITSTOP_MS = 100;
 const COLORS: Record<ImpactKind, string> = {
   rare: "#22d3ee",
   epic: "#ffb020",
-  krillion: "#ff2e63",
+  champ: "#ff2e63",
 };
 
 type Props = {
   kind: ImpactKind;
-  style: AnnouncerStyle;
   /** Called at t=0: freeze the game root for the hitstop. */
   onHitstop: () => void;
   /** Called when hitstop ends: run the damped shake. */
@@ -26,34 +25,34 @@ type Props = {
 
 /**
  * Rare+ hit feedback: a held impact frame (hitstop), then release into a screen shake
- * and a callout. "JUST FRAME!" for Rare; the announcer's callout for Epic and Krillion.
+ * and a callout: "JUST FRAME!" for Top 8, "HAPPY BIRTHDAY!" for Grand Finals, "EVO MOMENT!" for EVO Champ.
  * Not rendered when the user prefers reduced motion (Game.tsx skips it).
  */
-export function ImpactCallout({ kind, style, onHitstop, onRelease, onDone }: Props) {
+export function ImpactCallout({ kind, onHitstop, onRelease, onDone }: Props) {
   const [released, setReleased] = useState(false);
   const hitstop = useEffectEvent(() => onHitstop());
   const release = useEffectEvent(() => {
     setReleased(true);
     onRelease();
-    if (kind !== "rare") announce(style.callout.id);
+    if (kind !== "rare") announce(IMPACT_LINES[kind].id);
   });
   const done = useEffectEvent(() => onDone());
 
   useEffect(() => {
     hitstop();
     const base = kind === "rare" ? 750 : 1500;
-    const holdForClip = kind === "rare" ? 0 : Math.min(4000, clipDuration(style.callout.id) + 300);
+    const holdForClip = kind === "rare" ? 0 : Math.min(4000, clipDuration(IMPACT_LINES[kind].id) + 300);
     const timers = [
       window.setTimeout(() => release(), HITSTOP_MS),
       window.setTimeout(() => done(), HITSTOP_MS + Math.max(base, holdForClip)),
     ];
     return () => timers.forEach(clearTimeout);
-  }, [kind, style]);
+  }, [kind]);
 
   const color = COLORS[kind];
-  const text = kind === "rare" ? "Just Frame!" : style.callout.text;
-  const frameColor = kind === "krillion" ? "#ffffff" : color;
-  const frameOpacity = kind === "krillion" ? 0.6 : 0.3;
+  const text = kind === "rare" ? "Just Frame!" : IMPACT_LINES[kind].text;
+  const frameColor = kind === "champ" ? "#ffffff" : color;
+  const frameOpacity = kind === "champ" ? 0.6 : 0.3;
 
   return (
     <motion.div
@@ -88,7 +87,7 @@ export function ImpactCallout({ kind, style, onHitstop, onRelease, onDone }: Pro
               animate={{ opacity: 1, scale: 1, rotate: -4 }}
               transition={{ type: "spring", stiffness: 650, damping: 20 }}
               className={`font-display font-bold uppercase italic leading-none ${
-                kind === "krillion"
+                kind === "champ"
                   ? "text-6xl sm:text-9xl"
                   : kind === "epic"
                     ? "text-5xl sm:text-8xl"
@@ -98,14 +97,14 @@ export function ImpactCallout({ kind, style, onHitstop, onRelease, onDone }: Pro
             >
               {text}
             </motion.p>
-            {kind === "krillion" && (
+            {kind === "champ" && (
               <motion.p
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.25 }}
                 className="bg-accent px-3 py-1 font-mono text-sm font-bold uppercase tracking-[0.3em] text-ink-950"
               >
-                One in a Krillion
+                EVO Champ
               </motion.p>
             )}
           </div>

@@ -10,7 +10,7 @@
 
 export const CUES = ["coin", "whoosh", "impact", "lockIn", "whiff", "splash", "blip", "fireball"] as const;
 export type Cue = (typeof CUES)[number];
-export type ImpactKind = "rare" | "epic" | "krillion";
+export type ImpactKind = "rare" | "epic" | "champ";
 
 // ---------- mute state (shared external store) ----------
 
@@ -311,7 +311,7 @@ export function hitConfirm(tierIndex: number): void {
 
 /**
  * Rare+ hit: layered impact (sub thump + mid crunch + crack), then a victory chime that
- * lands as the ~100ms hitstop releases. Epic doubles the impact; Krillion adds shimmer.
+ * lands as the ~100ms hitstop releases. Grand Finals doubles the impact; EVO Champ adds shimmer.
  */
 export function rareImpact(kind: ImpactKind): void {
   const r = ready();
@@ -334,7 +334,7 @@ export function rareImpact(kind: ImpactKind): void {
     const last = i === notes.length - 1;
     tone(c, out, {
       freq: f,
-      dur: last ? (kind === "krillion" ? 0.9 : 0.5) : 0.12,
+      dur: last ? (kind === "champ" ? 0.9 : 0.5) : 0.12,
       type: "square",
       gain: 0.07,
       delay: start + i * 0.05,
@@ -348,7 +348,7 @@ export function rareImpact(kind: ImpactKind): void {
     });
   });
 
-  if (kind === "krillion") {
+  if (kind === "champ") {
     // Shimmer: detuned triangles an octave up, slow decay.
     [-12, 0, 12].forEach((detune, i) =>
       tone(c, out, { freq: 4186, dur: 1.2, type: "triangle", gain: 0.05, delay: start + 0.2 + i * 0.03, detune, attack: 0.04 }),

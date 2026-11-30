@@ -10,15 +10,15 @@ export type RarityTier = {
   min: number;
   color: string;
   square: string;
-  isKrillion: boolean;
+  isChamp: boolean;
 };
 
 const DISPLAY: Record<RarityTierId, Omit<RarityTier, "id" | "min">> = {
-  common: { label: "Common", short: "Common", color: "#94A3B8", square: "⬜", isKrillion: false },
-  uncommon: { label: "Uncommon", short: "Uncommon", color: "#4ADE80", square: "🟩", isKrillion: false },
-  rare: { label: "Rare", short: "Rare", color: "#22D3EE", square: "🟦", isKrillion: false },
-  epic: { label: "Epic", short: "Epic", color: "#FFB020", square: "🟧", isKrillion: false },
-  krillion: { label: "One in a Krillion", short: "Krillion", color: "#FF2E63", square: "🟥", isKrillion: true },
+  common: { label: "0-2", short: "0-2", color: "#94A3B8", square: "⬜", isChamp: false },
+  uncommon: { label: "Pools", short: "Pools", color: "#4ADE80", square: "🟩", isChamp: false },
+  rare: { label: "Top 8", short: "Top 8", color: "#22D3EE", square: "🟦", isChamp: false },
+  epic: { label: "Grand Finals", short: "GF", color: "#FFB020", square: "🟧", isChamp: false },
+  champ: { label: "EVO Champ", short: "EVO Champ", color: "#FF2E63", square: "🟥", isChamp: true },
 };
 
 /** Ordered shallowest → deepest; matches the segments on the meter. */
@@ -55,7 +55,7 @@ export function buildShareText(opts: {
     `${squares}  ${hits}/${opts.total} hit · ${opts.score}/${opts.total * 100}`,
   ];
   if (opts.deepestDepth !== undefined) {
-    lines.push(`Deepest dive: ${opts.deepestDepth} (${rarityTier(opts.deepestDepth).label})`);
+    lines.push(`Best run: ${opts.deepestDepth} (${rarityTier(opts.deepestDepth).label})`);
   }
   return lines.join("\n");
 }

@@ -15,7 +15,7 @@ export function GuessLog({ guesses, questions }: { guesses: GuessResult[]; quest
   return (
     <section className="flex flex-col gap-2">
       <h2 className="flex items-center gap-3 font-mono text-xs font-bold uppercase tracking-[0.3em] text-muted">
-        Dive log
+        Bracket run
         <span className="h-px flex-1 bg-line" />
       </h2>
       <ol className="flex flex-col gap-1.5">
@@ -41,7 +41,11 @@ export function GuessLog({ guesses, questions }: { guesses: GuessResult[]; quest
               </span>
               <div className="flex min-w-0 flex-1 flex-col pt-2">
                 <p className="truncate pr-4 font-mono text-xs text-muted">{questions[n - 1]}</p>
-                {guess.status === "correct" ? <HitRow guess={guess} /> : <MissRow input={guess.input} />}
+                {guess.status === "correct" ? (
+                  <HitRow guess={guess} />
+                ) : (
+                  <MissRow input={guess.input} timedOut={guess.timedOut === true} />
+                )}
               </div>
             </motion.li>
           ))}
@@ -73,11 +77,15 @@ function HitRow({ guess }: { guess: Extract<GuessResult, { status: "correct" }> 
   );
 }
 
-function MissRow({ input }: { input: string }) {
+function MissRow({ input, timedOut }: { input: string; timedOut: boolean }) {
   return (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-3 pb-2.5 pr-4">
-      <p className="truncate font-display text-lg text-muted line-through decoration-miss decoration-2">{input}</p>
-      <p className="shrink-0 font-mono text-xs font-bold uppercase tracking-[0.2em] text-miss">✕ Miss</p>
+      <p className="truncate font-display text-lg text-muted line-through decoration-miss decoration-2">
+        {input || "—"}
+      </p>
+      <p className="shrink-0 font-mono text-xs font-bold uppercase tracking-[0.2em] text-miss">
+        {timedOut ? "⏱ Time up" : "✕ Miss"}
+      </p>
     </div>
   );
 }

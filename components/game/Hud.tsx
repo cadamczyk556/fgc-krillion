@@ -34,7 +34,7 @@ export function Hud({ guesses, total, current, bestDepth, score, finished }: Pro
           >
             <span aria-hidden>◂<span className="hidden sm:inline"> Menu</span></span>
           </Link>
-          <HudChip label="Depth" align="left">
+          <HudChip label="Best" align="left">
           {bestDepth === null ? (
             <span className="text-muted">—</span>
           ) : (
