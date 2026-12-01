@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RARITY_TIERS } from "../lib/game/rules.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const startDate = process.argv[2] ?? "2026-11-30";
@@ -15,15 +16,24 @@ const lit = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const arr = (xs) => (xs.length ? `array[${xs.map(lit).join(", ")}]::text[]` : `'{}'::text[]`);
 const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
+/** Midpoint of a tier's band, e.g. rare (80–95) -> 87.5. Mirrors tierMidpoint() in scripts/seed.ts. */
+function tierMidpoint(id, promptId) {
+  const i = RARITY_TIERS.findIndex((t) => t.id === id);
+  if (i < 0) throw new Error(`${promptId}: unknown tier "${id}"`);
+  const hi = RARITY_TIERS[i + 1]?.min ?? 100;
+  return (RARITY_TIERS[i].min + hi) / 2;
+}
+
 const PER_DAY = 7;
 const blocks = prompts.map((p, i) => {
   const date = addDays(startDate, Math.floor(i / PER_DAY));
   const position = (i % PER_DAY) + 1;
   const rows = p.answers
     .map((a, j) => {
-      // No pickRate: same list-position fallback as scripts/seed.ts (30 -> 95, most -> least common).
+      // Same precedence as scripts/seed.ts: pickRate, then tier midpoint, then list position (30 -> 95).
       const fallback = p.answers.length > 1 ? 30 + (j / (p.answers.length - 1)) * 65 : 30;
-      const depth = typeof a.pickRate === "number" ? 100 - a.pickRate : fallback;
+      const depth =
+        typeof a.pickRate === "number" ? 100 - a.pickRate : a.tier ? tierMidpoint(a.tier, p.id) : fallback;
       const rarity = Math.max(0, Math.min(100, depth)).toFixed(2);
       return `    (${lit(a.name)}, ${arr(a.aliases ?? [])}, ${rarity})`;
     })
